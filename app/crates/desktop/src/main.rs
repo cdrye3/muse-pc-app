@@ -11,8 +11,16 @@ use link_core::tiers::{Capability, Tier};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{Emitter, Manager, State};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
 
 struct AppState {
     device: Arc<Device>,
@@ -290,6 +298,15 @@ fn chat_set_bounds(
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?.join("link");
             let device_name = std::env::var("COMPUTERNAME")
@@ -377,12 +394,26 @@ fn main() {
             let toggle_item =
                 MenuItem::with_id(app, "toggle_pause", "Pause / Resume link", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Muse PC", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle_item, &quit_item])?;
+            let show_item =
+                MenuItem::with_id(app, "show", "Show Muse PC", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &toggle_item, &quit_item])?;
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("window icon").clone())
                 .tooltip("Muse PC — link unit")
                 .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main(tray.app_handle());
+                    }
+                })
                 .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show_main(app),
                     "quit" => app.exit(0),
                     "toggle_pause" => {
                         let state = app.state::<AppState>();
